@@ -1,0 +1,39 @@
+# .NET and IDE outputs
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+/TestResults/
+.artifacts/
+
+# Local builds, generated packages, and verification output
+/release/
+/outputs/
+/verification/
+*.log
+*.dll
+*.exe
+*.zip
+*.7z
+
+# Local records, tools, credentials, game/Mod data and authoring assets
+/.nuget/
+/sdk-install/
+/setup-tools/
+/fixtures/
+/test-data/
+/app-data/
+.env
+.env.*
+*.pfx
+*.snk
+*.key
+*.pem
+*.vpk
+*.vpkmod
+*.blend
+*.blend1
+*.unitypackage
