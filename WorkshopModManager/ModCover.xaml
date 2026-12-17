@@ -1,0 +1,12 @@
+<UserControl FontFamily="{StaticResource AppTextFont}" x:Class="WorkshopModManager.ModCover"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border Background="#F1F1F1" CornerRadius="2" ClipToBounds="True">
+    <Grid>
+      <TextBlock x:Name="Placeholder" Text="VPK" Foreground="{StaticResource SecondaryTextBrush}" FontSize="15" FontWeight="SemiBold"
+                 HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Image x:Name="Artwork" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"
+             AutomationProperties.Name="VPKMOD 封面"/>
+    </Grid>
+  </Border>
+</UserControl>

@@ -1,0 +1,56 @@
+Workshop Mod Manager · Third-party notices
+
+The files under licenses/ carry the notices for the components below.
+Each third-party license applies to its corresponding component.
+The project's MIT LICENSE applies only to the project's own source and documentation;
+it does not replace any terms listed here. No game or third-party Mod assets are included.
+
+ValveResourceFormat 20.1.7467 (Source 2 Viewer library)
+  Copyright (c) 2015 ValveResourceFormat Contributors
+  MIT · licenses/ValveResourceFormat.txt
+  https://github.com/ValveResourceFormat/ValveResourceFormat
+
+ValveKeyValue and ValvePak · MIT
+  licenses/ValveKeyValue.txt and licenses/ValvePak.txt
+  https://github.com/ValveResourceFormat/
+
+KeyValues2 (Datamodel.NET) · MIT · licenses/KeyValues2.txt
+  https://github.com/kristiker/Datamodel.NET
+K4os.Compression.LZ4, K4os.Compression.LZ4.Streams and K4os.Hash.xxHash · MIT
+  licenses/K4os.Compression.LZ4.txt and licenses/K4os.Hash.xxHash.txt
+  https://github.com/MiloszKrajewski
+Blake3.NET · BSD-2-Clause · licenses/Blake3.txt
+  https://github.com/xoofx/Blake3.NET
+SharpGLTF.Core, SharpGLTF.Runtime and SharpGLTF.Toolkit · MIT
+  licenses/SharpGLTF.txt · https://github.com/vpenades/SharpGLTF
+SkiaSharp and SkiaSharp.NativeAssets.Win32 · MIT and native component notices
+  licenses/SkiaSharp.txt and licenses/SkiaSharp-notices.txt
+  https://github.com/mono/SkiaSharp
+TinyBCSharp · MIT · licenses/TinyBCSharp.txt
+  https://github.com/jandk/TinyBCSharp
+TinyEXR.NET · MIT · licenses/TinyEXR.NET.txt
+  https://github.com/ksgfk/TinyEXR.NET
+Vortice.SPIRV and Vortice.SpirvCross · MIT · licenses/Vortice.txt
+  https://github.com/amerkoleci/Vortice.Vulkan
+SPIRV-Cross native library · Apache-2.0 · licenses/SPIRV-Cross.txt
+  https://github.com/KhronosGroup/SPIRV-Cross
+ZstdSharp.Port · MIT · licenses/ZstdSharp.txt
+  https://github.com/oleg-st/ZstdSharp
+
+Microsoft .NET runtime, .NET Windows Desktop runtime and System.IO.Hashing
+  licenses/Microsoft.NET.txt, licenses/Microsoft.WindowsDesktop.txt,
+  licenses/Microsoft.NET-notices.txt and licenses/System.IO.Hashing-notices.txt
+  https://github.com/dotnet
+
+The optional Windows installer is built with Inno Setup. Its distribution
+notice is included in licenses/Inno-Setup.txt when the installer is built.
+  https://jrsoftware.org/inno-setup/
+
+
+Source Han Sans SC Regular 2.005R (静态思源黑体简中)
+Copyright 2014-2025 Adobe (http://www.adobe.com/), with Reserved Font
+Name 'Source'. Source is a trademark of Adobe in the United States
+and/or other countries.
+SIL Open Font License, Version 1.1. 字体二进制未修改。
+https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R
+See licenses/SourceHanSans-OFL.txt.
