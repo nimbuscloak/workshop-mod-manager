@@ -13,7 +13,7 @@ public record WorkshopItem(ulong Id, string SteamApps, string Directory, string 
         {
             try
             {
-                using var input = File.OpenRead(path);
+                using var input = WorkshopObservation.Open(path);
                 var root = KVSerializer.Create(KVSerializationFormat.KeyValues1Text).Deserialize(input).Root;
                 if (root.TryGetValue("title", out var title) && !string.IsNullOrWhiteSpace(title.ToString()))
                     return title.ToString();
@@ -34,7 +34,7 @@ public sealed class SteamLibrary(string? steamRoot = null)
     }
 
     // 遍历本机 Steam 库，从 CS2 工坊清单的 WorkshopItemsInstalled 读取实际安装的版本。
-    public IReadOnlyList<WorkshopItem> ReadInstalled()
+    private HashSet<string> Libraries()
     {
         var steam = steamRoot ?? Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
         if (string.IsNullOrWhiteSpace(steam))
@@ -54,6 +54,11 @@ public sealed class SteamLibrary(string? steamRoot = null)
                     libraries.Add(Path.GetFullPath(Path.Combine(path, "steamapps")));
             }
         }
+        return libraries;
+    }
+
+    private static IReadOnlyList<WorkshopItem> Registrations(IEnumerable<string> libraries, ulong? strictId = null)
+    {
         var items = new List<WorkshopItem>();
         foreach (var library in libraries)
         {
@@ -67,14 +72,49 @@ public sealed class SteamLibrary(string? steamRoot = null)
                 if (!ulong.TryParse(entry.Key, out var id))
                     continue;
                 if (!entry.Value.TryGetValue("manifest", out var installedManifest))
+                {
+                    if (id == strictId) throw new InvalidDataException("当前登记缺少版本，不能确认该暂存事务的身份。");
                     continue;
+                }
                 var version = installedManifest.ToString();
                 var folder = Path.Combine(library, "workshop", "content", "730", id.ToString());
-                if (ulong.TryParse(version, out var manifestId) && manifestId > 0 && Directory.Exists(folder))
+                if (ulong.TryParse(version, out var manifestId) && manifestId > 0)
                     items.Add(new(id, library, folder, version));
+                else if (id == strictId)
+                    throw new InvalidDataException("当前登记版本无效；保留暂存，不写入。");
             }
         }
         return items;
+    }
+
+    public IReadOnlyList<WorkshopItem> ReadInstalled() =>
+        Registrations(Libraries()).Where(item => Directory.Exists(item.Directory)).ToArray();
+
+    // A missing manifest is not permission to restore. The fallback is for reading
+    // the staged originals or explicitly requesting that exact ID from Steam only.
+    internal (WorkshopItem Recorded, bool Installed) ResolveRepair(ulong id, WorkshopRepairRecord record)
+    {
+        if (id == 0 || record.Completed || !Path.IsPathFullyQualified(record.Target) ||
+            !ulong.TryParse(record.Version, out var version) || version == 0)
+            throw new InvalidDataException("原暂存记录缺少可核验的项目身份。");
+        var libs = Libraries();
+        var roots = libs.Select(l => new WorkshopItem(id, l,
+            Path.GetFullPath(Path.Combine(l, "workshop", "content", "730", id.ToString(System.Globalization.CultureInfo.InvariantCulture))), record.Version))
+            .Where(x => string.Equals(x.Directory, record.Target, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (roots.Length != 1)
+            throw new InvalidDataException("暂存目标不是当前已登记 Steam 库中该项目的唯一原路径；未写入。");
+        var origin = roots[0];
+        var parent = Directory.GetParent(origin.Directory)!;
+        if (!parent.Exists) throw new DirectoryNotFoundException("原工坊父目录不存在；不会重建或选择另一目录。");
+        for (DirectoryInfo? p = Directory.Exists(origin.Directory) ? new DirectoryInfo(origin.Directory) : parent;
+             p != null; p = p.Parent)
+            if (p.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("原工坊路径经过重定向；保留暂存，不写入。");
+        var known = Registrations(libs, id).Where(x => x.Id == id).ToArray();
+        if (known.Length > 1 || known.Length == 1 && (!string.Equals(known[0].Directory,origin.Directory,StringComparison.OrdinalIgnoreCase)
+            || known[0].Version != record.Version))
+            throw new InvalidOperationException("当前登记的安装位置或版本与原暂存不符；未发起下载或回写。请保留原件用于单独恢复。");
+        return (origin, known.Length == 1 && Directory.Exists(origin.Directory));
     }
 
     // 写入工坊文件前必须有唯一的本地安装位置，避免误选另一处 Steam 库。

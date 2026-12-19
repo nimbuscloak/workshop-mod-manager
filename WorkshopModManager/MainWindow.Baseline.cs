@@ -14,11 +14,24 @@ public partial class MainWindow
         if (id == 0 || !await WaitForScan() || id != CurrentId)
             return;
 
+        WorkshopRepairRecord? pending=null;
+        if(!await Execute(()=>pending=WorkshopRepair.Read(installer.Storage,id)) || id!=CurrentId) return;
+        if(pending is {Completed:false})
+        {
+            ProjectState? stateBefore=null;
+            if(!await Execute(()=>stateBefore=installer.Read(id)) || id!=CurrentId) return;
+            if(stateBefore!.PublishedWorkshopRepair==pending.BackupName) VerifyWorkshop(sender,e);
+            else if(pending.Restoring) RestoreWorkshopBackup(sender,e);
+            else RestartFromCurrent(sender,e);
+            return;
+        }
+        if(!await Execute(()=>installer.Game.RequireClosed()) || id!=CurrentId) return;
         WorkshopItem? item = null;
         ProjectState? before = null;
         BaselineCandidate? candidate = null;
-        if (!await Execute(() =>
+        if (!await ExecuteWorkshopAction(stop =>
         {
+            stop.ThrowIfCancellationRequested();
             item = steam.Resolve(id);
             before = installer.Read(id);
             if (before.Pending != null)
@@ -27,7 +40,8 @@ public partial class MainWindow
                 throw new InvalidOperationException("有未完成的 Steam 校验。请继续校验，或在退出 Steam 后恢复暂存文件。");
             try
             {
-                candidate = installer.InspectBaseline(item);
+                candidate = installer.InspectBaseline(item,stop);
+                stop.ThrowIfCancellationRequested();
             }
             catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
             {
@@ -48,31 +62,17 @@ public partial class MainWindow
         var old = state.Baseline;
         var title = old != null ? "确认外部校验后重建基线" : "确认建立工坊基线";
         var previous = old == null ? "" : $"\n\n旧基线索引与记录会保留：\n{old.Snapshot}";
-        var modNotice = state.Installed == null ? "" : "\n重建成功后，旧的已安装记录将清除；导入、标签、草稿勾选和 Mod 项目副本会保留。";
+        const string modNotice="\n基线确认成功后，本项目的 Mod 全部显示为未安装，待装卸勾选会清空；导入、标签及 Mod 文件保留，不会自动重装。";
         var summary = "只有在你已用 Steam 或其他可靠工具完整验证并还原此工坊项目，且未再安装 Mod 后，才继续。\n" +
             "管理器已检查索引和引用分卷是否齐全，但不能独立证明文件来自原版；如果不确定，请取消并改用应用内 Steam 校验。\n\n" +
             $"项目 {id} · 版本 {current.Version}\n{review.IndexPath}\n引用分卷：{review.Parts.Length}\n" +
             $"新快照保存到：{installer.SnapshotFolder(id)}{previous}{modNotice}";
         if (!Approve(summary, title))
             return;
-        if (!await Execute(() =>
+        await ExecuteWorkshopAction(stop =>
         {
-            installer.EstablishExternallyVerified(current, review);
+            installer.EstablishExternallyVerified(current, review,stop);
             baselineDrift[id] = false;
-        }) || old?.Version == current.Version)
-            return;
-
-        var saved = installer.Read(id);
-        if (!saved.AutoInstall || id != CurrentId)
-            return;
-        var committed = state.Installed?.Mods ?? state.LastAppliedMods;
-        // 兼容旧记录中已由工坊刷新转存上次安装清单、但尚无明确提交记录的项目。
-        if (committed == null && old != null && old.Version != current.Version &&
-            string.Equals(old.Target, current.Directory, StringComparison.OrdinalIgnoreCase) &&
-            state.PreviousInstallation?.Version == old.Version)
-            committed = state.PreviousInstallation.Mods;
-        var redo = (committed ?? []).Intersect(saved.Imported, TagNames).ToArray();
-        if (redo.Length > 0)
-            await ChangeMods(id, redo, automatic: true);
+        });
     }
 }

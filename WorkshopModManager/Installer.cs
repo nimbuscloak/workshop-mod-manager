@@ -60,8 +60,9 @@ public sealed partial class ProjectState
     public string[]? LastAppliedMods { get; set; }
 }
 
-public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> resolve, Action<string> report)
+public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> resolve, Action<string> report, Func<bool?>? cs2Running = null)
 {
+    internal Cs2WriteGuard Game { get; } = new(cs2Running);
     private readonly ProjectModFiles modFiles = new(Path.GetFullPath(storage));
     public string Storage { get; } = Path.GetFullPath(storage);
     public Action<OperationProgress>? Progress { get; set; }
@@ -105,6 +106,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     public ProjectState Refresh(WorkshopItem item)
     {
         var state = Read(item.Id);
+        if (Game.Running()!=false) return state;
         if (WorkshopRepair.Read(Storage, item.Id) is { } repair)
         {
             if (!repair.Completed)
@@ -117,7 +119,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             state = Recover(item, state);
         if (state.Staging.Count > 0)
         {
-            var removed = state.Staging.RemoveAll(folder => DeleteStage(folder.Target, folder.Path));
+            var removed = state.Staging.RemoveAll(folder => Game.Running()==false && DeleteStage(folder.Target, folder.Path));
             if (removed > 0)
                 Save(item.Id, state);
         }
@@ -180,51 +182,71 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
 
     internal void EstablishAfterSteamRepair(WorkshopItem item, CancellationToken cancel = default)
     {
+        Game.RequireClosed();
         var repair=WorkshopRepair.Read(Storage,item.Id) ?? throw new InvalidOperationException("没有 Steam 校验记录。");
         var state=Read(item.Id);
-        if(FinishPublishedWorkshopRepair(item,state,repair))return;
-        WorkshopRepair.VerifyStaged(repair,cancel);
+        if(FinishPublishedWorkshopRepair(item,state,repair,cancel))return;
+        if(!repair.FreshStart) WorkshopRepair.VerifyStaged(repair,cancel);
         cancel.ThrowIfCancellationRequested();
-        Establish(item, replaceExisting: true, steamRepairCompleted: true);
-        FinishPublishedWorkshopRepair(item,Read(item.Id),repair);
+        Establish(item, replaceExisting: true, steamRepairCompleted: true,cancel:cancel);
+        try { FinishPublishedWorkshopRepair(item,Read(item.Id),repair,cancel); }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested)
+        { report("基线已登记；已中止后续暂存核对，保护记录与原件保留待收尾。"); }
     }
 
-    internal bool FinishPublishedWorkshopRepair(WorkshopItem item,ProjectState state,WorkshopRepairRecord repair)
+    internal bool FinishPublishedWorkshopRepair(WorkshopItem item,ProjectState state,WorkshopRepairRecord repair,CancellationToken cancel=default)
     {
         if(state.PublishedWorkshopRepair!=repair.BackupName)return false;
         if(!SamePath(repair.Target,item.Directory) || state.Baseline is not { } basis ||
-           basis.Version!=item.Version || !SamePath(basis.Target,item.Directory) || !HasIntactSnapshot(basis) ||
-           IndexId(Path.Combine(item.Directory,basis.Index))!=basis.IndexId ||
+           basis.Version!=item.Version || !SamePath(basis.Target,item.Directory) || !HasIntactSnapshot(basis,cancel) ||
+           IndexId(Path.Combine(item.Directory,basis.Index),cancel:cancel)!=basis.IndexId ||
            basis.Parts.Any(part=>!part.Matches(item.Directory)))
             throw new InvalidDataException("新基线已登记，但当前工坊或快照不一致。保留旧备份，不能回写或继续清理。");
-        WorkshopRepair.Complete(Storage,item.Id);
+        cancel.ThrowIfCancellationRequested();
+        Game.RequireClosed();
+        report("正在安全收尾：登记校验完成并清理已确认的暂存。");
+        WorkshopRepair.Complete(Storage,item.Id,cancel:cancel);
         return true;
     }
 
-    internal void RestoreWorkshopBackup(WorkshopItem item)
+    internal void RestoreWorkshopBackup(WorkshopItem item,CancellationToken cancel=default)
     {
         var repair=WorkshopRepair.Read(Storage,item.Id);
         if(repair!=null && Read(item.Id).PublishedWorkshopRepair==repair.BackupName)
             throw new InvalidOperationException("新基线已经提交，不允许把旧暂存回写。请保留备份并查看恢复详情。");
-        WorkshopRepair.RestoreBackup(Storage,item);
+        Game.RequireClosed();
+        WorkshopRepair.RestoreBackup(Storage,item,Game,cancel,report);
     }
 
     private void Establish(WorkshopItem item, bool replaceExisting, bool steamRepairCompleted,
-        BaselineCandidate? externallyVerified = null)
+        BaselineCandidate? externallyVerified = null,CancellationToken cancel=default)
     {
+        cancel.ThrowIfCancellationRequested();
+        Game.RequireClosed();
         AssertVersion(item);
         var adoption = steamRepairCompleted || externallyVerified != null;
         if (!steamRepairCompleted && WorkshopRepair.IsPending(Storage, item.Id))
             throw new InvalidOperationException("该工坊项目有未完成的 Steam 校验，请继续校验或恢复暂存文件。");
-        var state = adoption ? Read(item.Id) : Refresh(item);
-        if (state.Pending != null || state.Installed != null && !adoption)
+        // Do not run the mutating periodic refresh from baseline preparation. The
+        // previous install/queue remains durable until a clean replacement is saved.
+        var state = Read(item.Id);
+        var freshRestart=steamRepairCompleted && WorkshopRepair.Read(Storage,item.Id) is {FreshStart:true};
+        if (state.Pending != null && !freshRestart || state.Installed != null && !adoption)
             throw new InvalidOperationException("请先处理未完成的安装，或者进入已校验文件的基线重建流程。");
 
-        var candidate = ReadBaselineCandidate(item, state);
+        var candidate = ReadBaselineCandidate(item, state,cancel);
         if (externallyVerified != null && !SameCandidate(externallyVerified, candidate))
             throw new InvalidOperationException("工坊文件在确认后发生变化。请重新检查，不会覆盖旧基线。");
         if (candidate.ContainsManagedOutput)
             throw new InvalidOperationException("当前文件仍包含本工具的改装索引或分卷，不能当作干净基线。请完整验证后重试。");
+        if(freshRestart && state.Pending is { } prior)
+        {
+            // Include the pending result in rejection of overlays above. After a
+            // clean check, preserve its recovery evidence but never replay it.
+            RememberManagedOutput(state,prior.Target,prior.Result);
+            state.ArchivedTransactions.Add(prior);
+            state.Staging.RemoveAll(folder=>SamePath(folder.Path,prior.Stage));
+        }
         if (!replaceExisting && HasBaselineFor(item, state) &&
             (state.Baseline!.IndexId != candidate.IndexId || !SameParts(state.Baseline.Parts, candidate.Parts)))
             throw new InvalidOperationException("当前工坊文件和基线不一致，原有基线已保留。请先验证工坊项目后再显式重建。");
@@ -233,6 +255,8 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
         if (Directory.EnumerateDirectories(item.Directory, ".workshop-mod-*").Any(path=>!preserved.Contains(path)))
             throw new InvalidOperationException("工坊目录中仍有其他事务的暂存目录。请保留暂存文件并查看项目日志。");
 
+        Game.RequireClosed();
+        cancel.ThrowIfCancellationRequested();
         var folder = SnapshotFolder(item.Id);
         Directory.CreateDirectory(folder);
         EnsureSpace(folder, new FileInfo(candidate.IndexPath).Length);
@@ -240,9 +264,9 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
         var saved = false;
         try
         {
-            CopyAndFlush(candidate.IndexPath, snapshot, "保存工坊基线");
+            CopyAndFlush(candidate.IndexPath, snapshot, "保存工坊基线",cancel);
             AssertVersion(item);
-            if (IndexId(candidate.IndexPath) != candidate.IndexId || IndexId(snapshot) != candidate.IndexId ||
+            if (IndexId(candidate.IndexPath,cancel:cancel) != candidate.IndexId || IndexId(snapshot,cancel:cancel) != candidate.IndexId ||
                 candidate.Parts.Any(part => !part.Matches(item.Directory)))
                 throw new InvalidOperationException("保存基线时工坊文件发生变化。请等待校验完成，再重新确认。");
 
@@ -250,7 +274,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             var replacement = new Baseline(item.Version, item.Directory, Path.GetFileName(candidate.IndexPath),
                 snapshot, candidate.IndexId, candidate.Parts);
             var samePrevious = previous != null && SameBaseline(previous, replacement);
-            var reusePrevious = adoption && samePrevious && HasIntactSnapshot(previous!);
+            var reusePrevious = adoption && !freshRestart && samePrevious && HasIntactSnapshot(previous!,cancel);
             state.Baseline = reusePrevious ? previous : replacement;
             var preservePrevious = previous != null && !reusePrevious && (adoption || !samePrevious);
             if (preservePrevious)
@@ -258,19 +282,24 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             var oldTarget = state.ObservedDirectory ?? previous?.Target ?? item.Directory;
             RememberManagedOutput(state, oldTarget, state.Installed);
             RememberManagedOutput(state, oldTarget, state.PreviousInstallation);
-            if (adoption)
-            {
-                state.ObservedVersion = item.Version;
-                state.ObservedDirectory = item.Directory;
-                state.Installed = null;
-                if (steamRepairCompleted)
-                {
-                    state.Cleanup.Clear();
-                    state.PublishedWorkshopRepair=WorkshopRepair.Read(Storage,item.Id)?.BackupName
-                       ?? throw new InvalidDataException("校验记录已消失，未提交新基线。");
-                }
-            }
+            // Publish the new baseline and its empty install/selection state in
+            // the same state.json rename. History, package files and the catalogue stay.
+            state.ObservedVersion = item.Version;
+            state.ObservedDirectory = item.Directory;
+            state.Installed = null;
             state.PreviousInstallation = null;
+            state.Pending = null;
+            state.LastAppliedMods = [];
+            state.Selected.Clear();
+            if (steamRepairCompleted)
+            {
+                state.Cleanup.Clear();
+                state.PublishedWorkshopRepair=WorkshopRepair.Read(Storage,item.Id)?.BackupName
+                   ?? throw new InvalidDataException("校验记录已消失，未提交新基线。");
+            }
+            Game.RequireClosed();
+            cancel.ThrowIfCancellationRequested();
+            report("正在安全收尾：原子登记新基线。");
             Save(item.Id, state);
             saved = true;
             if (reusePrevious)
@@ -280,6 +309,12 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             else
                 DeleteOldSnapshot(item.Id, previous?.Snapshot);
             report($"工坊基线已建立：{new FileInfo(state.Baseline!.Snapshot).Length:N0} 字节，引用 {candidate.Parts.Length} 个分卷。");
+            // Ordinary adoption no longer calls Refresh before committing. Retain
+            // its eligible shard cleanup, but only after the baseline is durable.
+            if(!steamRepairCompleted && state.Cleanup.Count>0 && !cancel.IsCancellationRequested)
+                try { RetryCleanup(item,state); }
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+                { report($"新基线已确认；过期分卷清理将稍后重试：{error.Message}"); }
         }
         catch
         {
@@ -479,6 +514,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     public void ChangeMods(WorkshopItem item, IReadOnlyList<string> requested, bool remove = false,
         bool update = false, bool allowLegacyRebuild = false)
     {
+        Game.RequireClosed();
         var total = Stopwatch.StartNew();
         AssertVersion(item);
         if (WorkshopRepair.IsPending(Storage, item.Id))
@@ -638,6 +674,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     // 一键还原复用安装的提交机制，把工坊索引切回基线，并把 Mod 分卷交给清理流程。
     public void Restore(WorkshopItem item)
     {
+        Game.RequireClosed();
         var time = Stopwatch.StartNew();
         AssertVersion(item);
         if (WorkshopRepair.IsPending(Storage, item.Id))
@@ -680,6 +717,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     private void Commit(WorkshopItem item, ProjectState state, Pending pending)
     {
         Progress?.Invoke(new("提交工坊索引"));
+        Game.RequireClosed();
         state.Pending = pending;
         Save(item.Id, state);
         try
@@ -690,12 +728,16 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             if (IndexId(target) != pending.Before)
                 throw new InvalidOperationException("提交前工坊索引发生变化。");
             foreach (var part in pending.NewParts)
+            {
+                Game.RequireClosed();
                 File.Move(Path.Combine(pending.Stage, part.Name), Path.Combine(item.Directory, part.Name));
+            }
             AssertVersion(item);
             if (IndexId(target) != pending.Before || state.Baseline?.Parts.Any(part => !part.Matches(item.Directory)) == true)
                 throw new InvalidOperationException("提交时工坊文件发生变化。");
             if(IndexId(stagedIndex)!=pending.After)
                 throw new InvalidDataException("提交快照的 SHA-256 不匹配；不会替换工坊索引。");
+            Game.RequireClosed();
             File.Replace(stagedIndex, target, null);
             Recover(item, state);
         }
@@ -710,6 +752,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     // 读取磁盘上的索引判断切换是否完成。索引属于新版时补写记录，仍为旧版时回收未用的新分卷。
     private ProjectState Recover(WorkshopItem current, ProjectState state)
     {
+        Game.RequireClosed();
         var journal = state.Pending!;
         RememberManagedOutput(state, state.ObservedDirectory ?? journal.Target, state.Installed);
         RememberManagedOutput(state, journal.Target, journal.Result);
@@ -757,6 +800,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
         {
             throw new InvalidOperationException("工坊索引既不是提交前也不是提交后的状态。请检查外部修改。");
         }
+        Game.RequireClosed();
         state.Pending = null;
         Save(current.Id, state);
         foreach (var revision in retiredModFiles)
@@ -793,6 +837,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     // 只删除清单中仍与记录一致、且当前索引已不再引用的分卷。被占用的文件留待下次重试。
     private void RetryCleanup(WorkshopItem item, ProjectState state)
     {
+        if(Game.Running()!=false) return;
         AssertVersion(item);
         var index = new Vpk(FindIndex(item));
         var referenced = index.Entries.Values.Select(x => Vpk.PartName(index.Prefix, x.Archive)).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -807,7 +852,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
             }
             if (referenced.Contains(part.Name))
                 continue;
-            if (TryDelete(path))
+            if (Game.Running()==false && TryDelete(path))
             {
                 state.Cleanup.Remove(part);
                 released += part.Bytes;
@@ -897,10 +942,11 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
         return true;
     }
 
-    private static FileStamp[] ReadParts(Vpk archive) =>
-        archive.Entries.Values.Where(e => e.Archive != Vpk.Inline).GroupBy(e => e.Carrier)
+    private static FileStamp[] ReadParts(Vpk archive,CancellationToken cancel=default) =>
+        archive.Entries.Values.Where(e => {cancel.ThrowIfCancellationRequested(); return e.Archive != Vpk.Inline;}).GroupBy(e => e.Carrier)
             .Select(group =>
             {
+                cancel.ThrowIfCancellationRequested();
                 var file = FileStamp.Read(group.Key);
                 if (group.Any(entry => entry.CarrierOffset + entry.Length > file.Bytes))
                     throw new InvalidDataException($"分卷不完整：{file.Name}");
@@ -927,6 +973,7 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
 
     private string NewStage(ulong id, ProjectState state, string parent)
     {
+        Game.RequireClosed();
         var path = Path.Combine(parent, $".workshop-mod-{Guid.NewGuid():N}");
         state.Staging.Add(new(parent, path));
         Save(id, state);
@@ -939,17 +986,17 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
     private void ReleaseStage(ulong id, string stage, string parent)
     {
         var latest = Read(id);
-        if (latest.Pending?.Stage == stage || !DeleteStage(parent, stage))
+        if (latest.Pending?.Stage == stage || Game.Running()!=false || !DeleteStage(parent, stage))
             return;
         latest.Staging.RemoveAll(folder => SamePath(folder.Path, stage));
         Save(id, latest);
     }
 
-    private static string IndexId(string path)
+    private static string IndexId(string path,bool observation=false,CancellationToken cancel=default)
     {
         // 索引摘要用于区分磁盘上是提交前的文件还是提交后的文件。
-        using var file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file));
+        using var file = observation ? WorkshopObservation.Open(path) : File.OpenRead(path);
+        return cancel.CanBeCanceled ? HashForAudit(file,cancel,null,long.MaxValue) : Convert.ToHexString(SHA256.HashData(file));
     }
 
     private Action<long> StreamProgress(string phase, long total)
@@ -967,11 +1014,13 @@ public sealed partial class Installer(string storage, Func<ulong, WorkshopItem> 
         };
     }
 
-    private void CopyAndFlush(string source, string destination, string phase)
+    private void CopyAndFlush(string source, string destination, string phase,CancellationToken cancel=default)
     {
+        cancel.ThrowIfCancellationRequested();
         using var input = File.OpenRead(source);
         using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
-        Vpk.CopyBytes(input, output, input.Length, StreamProgress(phase, input.Length));
+        Vpk.CopyBytes(input, output, input.Length, StreamProgress(phase, input.Length),cancel);
+        cancel.ThrowIfCancellationRequested();
         output.Flush(flushToDisk: true);
     }
 

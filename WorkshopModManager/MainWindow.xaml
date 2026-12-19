@@ -30,6 +30,7 @@
           <DockPanel Margin="0,0,0,4">
             <ToggleButton x:Name="ShowRecovery" DockPanel.Dock="Right" Content="基线与恢复" Margin="4,0,0,0"/>
             <Button x:Name="SteamProjectButton" DockPanel.Dock="Right" Content="在 Steam 打开" Click="OpenSteamProject" Margin="4,0,0,0"/>
+            <Button x:Name="VerifyIntegrityOnlyButton" DockPanel.Dock="Right" Content="独立验证工坊完整性…" Click="VerifyIntegrityOnly" Margin="0,0,6,0"/>
             <Button x:Name="ExternalCheckButton" DockPanel.Dock="Right" Content="检查外部变更…" Click="CheckExternal" Margin="4,0,0,0"
                     ToolTip="只读检查工坊和高亮的 Mod；没有高亮时检查全部 Mod。不重建基线。"/>
             <TextBlock x:Name="VersionText" Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -46,6 +47,7 @@
               <Button x:Name="ProtectionInfoButton" Content="保护与恢复详情" Click="ShowProtectionInfo" Margin="0,0,6,4"/>
               <Button x:Name="DetailsButton" Content="基线详情" Click="ViewBaseline" Margin="0,0,6,4"/>
               <Button x:Name="VerifyWorkshopButton" Content="Steam 校验工坊…" Click="VerifyWorkshop" Margin="0,0,6,4"/>
+              <Button x:Name="FreshBaselineButton" Content="从头重新建立基线…" Click="RestartFromCurrent" Visibility="Collapsed" Margin="0,0,6,4"/>
               <Button x:Name="RestoreWorkshopButton" Content="恢复校验暂存…" Click="RestoreWorkshopBackup" Visibility="Collapsed" Margin="0,0,6,4"/>
               <Button x:Name="RestoreButton" Content="一键还原" Click="Restore" Margin="0,0,6,4"/>
             
@@ -210,7 +212,7 @@
         <StackPanel>
           <GroupBox Header="工坊更新" Margin="0,0,0,8" Padding="8"><StackPanel>
             <TextBlock x:Name="SettingsProjectText" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,6"/>
-            <CheckBox x:Name="AutoBox" Click="SetAuto"><TextBlock Text="确认新版工坊基线后，自动恢复已安装的 Mod（不含新勾选的草稿）" TextWrapping="Wrap"/></CheckBox>
+            <TextBlock Text="新工坊基线确认后，本项目的 Mod 会显示为未安装，不会自动重装。" TextWrapping="Wrap"/>
           </StackPanel></GroupBox>
           <local:SettingsPanel x:Name="StoragePanel"/>
         </StackPanel>
@@ -229,7 +231,7 @@
         <DockPanel>
           <Button x:Name="CancelStorageButton" DockPanel.Dock="Right" Content="取消数据操作" Click="CancelStorage" Visibility="Collapsed" Margin="6,0,0,0"/>
           <Button x:Name="CancelAuditButton" DockPanel.Dock="Right" Content="取消核验" Click="CancelAudit" Visibility="Collapsed" Margin="6,0,0,0"/>
-          <Button x:Name="CancelWorkshopButton" DockPanel.Dock="Right" Content="停止等待校验" Click="CancelWorkshop" Visibility="Collapsed" Margin="6,0,0,0"/>
+          <Button x:Name="CancelWorkshopButton" DockPanel.Dock="Right" Content="中止当前操作" Click="CancelWorkshop" Visibility="Collapsed" Margin="6,0,0,0"/>
           <TextBlock x:Name="DragFeedback" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="6,0"/>
           <TextBlock x:Name="ActivityText" Text="就绪" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.Name="操作状态"/>
         </DockPanel>

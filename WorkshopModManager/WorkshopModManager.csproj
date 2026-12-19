@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>WorkshopModManager</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>Workshop Mod Manager contributors</Authors>
     <Copyright>Copyright (c) 2026 Workshop Mod Manager contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

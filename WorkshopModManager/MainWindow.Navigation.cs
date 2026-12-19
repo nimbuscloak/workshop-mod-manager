@@ -71,8 +71,6 @@ public partial class MainWindow
                 break;
             case Page.Settings:
                 SettingsProjectText.Text = title;
-                AutoBox.IsEnabled = !busy && available;
-                AutoBox.IsChecked = state.AutoInstall;
                 StoragePanel.IsEnabled = !busy;
                 break;
         }
@@ -95,15 +93,20 @@ public partial class MainWindow
         PathText.Text = state.ObservedDirectory ?? "";
         PathText.ToolTip = PathText.Text;
         VersionText.ToolTip = VersionText.Text+"\n"+PathText.Text;
+        VerifyIntegrityOnlyButton.IsEnabled=!busy && CurrentId!=0;
         ExternalCheckButton.IsEnabled=!busy && CurrentId!=0 && stateReadable;
         RefreshFileDisplayButton.IsEnabled=!busy && CurrentId!=0 && stateReadable;
         SteamProjectButton.IsEnabled = CurrentId != 0;
         BaselineButton.Content = state.Baseline != null ? "检查并重建基线…" : "建立工坊基线…";
-        BaselineButton.IsEnabled = !busy && found && stateReadable && !repair && state.Pending==null;
+        BaselineButton.IsEnabled = !busy && CurrentId!=0;
+        if(repair || state.Pending!=null) BaselineButton.Content=published ? "继续核对已提交基线…" :
+            repairRecord?.Restoring==true ? "继续恢复校验暂存…" : "重新建立基线…";
         ProtectionInfoButton.IsEnabled = !busy && CurrentId!=0;
         if (!stateReadable || repair || state.Pending != null || drift) ShowRecovery.IsChecked = true;
         VerifyWorkshopButton.IsEnabled = !busy && stateReadable && (found || repair) && state.Pending == null;
         VerifyWorkshopButton.Content = published ? "完成保护核对…" : repair ? "继续 Steam 校验…" : "用 Steam 校验并重建…";
+        FreshBaselineButton.Visibility=VisibleWhen(CurrentId!=0);
+        FreshBaselineButton.IsEnabled=!busy && CurrentId!=0;
         RestoreWorkshopButton.Visibility = VisibleWhen(repair);
         RestoreWorkshopButton.IsEnabled = !busy && stateReadable && !published && state.Pending==null;
         DetailsButton.IsEnabled = !busy && stateReadable && state.Baseline != null;
@@ -209,11 +212,11 @@ public partial class MainWindow
             var projectFile = installer.FindProjectModFile(CurrentId, state, key);
             var local = displayFiles.Get(projectFile);
             var hasBaseline = local!=null && package?.Size==local.Bytes;
-            var status = installed ? available ? "已安装" : "已安装记录 · 工坊不可用" :
-                !hasBaseline ? "待重建基线" : "未安装";
+            var status = installed ? available ? "已安装" : "已安装记录 · 工坊不可用" : "未安装";
             var version = revision?.Fingerprint is { } fingerprint ? $"版次 {ModVersions.Short(fingerprint)}" :
                 revision != null ? $"快照 {revision.Package.Modified.ToLocalTime():yyyy-MM-dd HH:mm}" :
                 package != null ? $"项目副本 · {package.Modified.ToLocalTime():yyyy-MM-dd HH:mm}" : "";
+            if(!hasBaseline) version=string.IsNullOrEmpty(version) ? "项目副本待重建" : version+" · 项目副本待重建";
             CoverFile? cover = null;
             if (local!=null && package?.HasCover!=false)
                 cover=new(projectFile!,local.Bytes,local.Modified,null);

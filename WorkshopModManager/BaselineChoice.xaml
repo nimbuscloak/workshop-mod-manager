@@ -4,7 +4,7 @@
         Title="安装前准备还原基线" Width="565" SizeToContent="Height" ResizeMode="NoResize"
         Background="{StaticResource WorkspaceBrush}" FontFamily="{StaticResource AppTextFont}" FontSize="13" WindowStartupLocation="CenterOwner">
   <StackPanel Margin="22"><TextBlock Text="准备工坊基线" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
-    <TextBlock Text="基线保存这个工坊项目的原始索引。卸载 Mod 或一键还原时，程序会用它恢复工坊资源。"
+    <TextBlock Text="基线用于卸载或还原。确认新基线后，本次安装不会继续，待装卸勾选会清空；需要时请重新勾选安装。"
                TextWrapping="Wrap" Margin="0,0,0,12"/>
     <TextBlock Text="这个工坊项目是否仍有由其他工具安装的 Mod？"
                FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>

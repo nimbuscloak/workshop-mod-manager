@@ -140,8 +140,8 @@ internal static class DataTransfer
     private sealed record Record(string Relative, ProjectState State);
     private static readonly string[] RootFiles = ["app-version", "settings.json", "app-updates.json", "operations.log",
         "operations.log.old", "上次升级前的项目记录.zip", DataLocation.GuideFile];
-    private static readonly string[] ProjectFiles = ["state.json", "state.json.pending", "workshop-repair.json", "workshop-repair.json.pending"];
-    private static readonly string[] ProjectFolders = ["mods", "VPKMOD", "packages", "mod-revisions"];
+    private static readonly string[] ProjectFiles = ["state.json", "state.json.pending", "workshop-repair.json", "workshop-repair.json.pending", "workshop-repair.active"];
+    private static readonly string[] ProjectFolders = ["mods", "VPKMOD", "packages", "mod-revisions", "repair-attempts", "preserved-repairs"];
 
     internal static void Run(string source, string destination, DataTransferMode mode, string program, Action<string> commit,
         CancellationToken cancel, Action<OperationProgress>? progress = null, Action<string>? afterCopy = null,

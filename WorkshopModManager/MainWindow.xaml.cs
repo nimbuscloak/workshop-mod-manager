@@ -25,7 +25,7 @@ public partial class MainWindow : Window
     private record ModRow(string Key, string Source, string Label, string? Author, string TagsLabel, string Status, bool Checked,
         bool Installed, string VersionText, CoverFile? Cover, string? ProjectFile, string AuditText, string AuditTip, string AuditState)
     {
-        public string CornerStatus => Installed ? "✓ 已安装" : Status == "待重建基线" ? "! 待确认" : "未安装";
+        public string CornerStatus => Installed ? "✓ 已安装" : "未安装";
         public string Metadata => string.IsNullOrWhiteSpace(Author) ? TagsLabel : $"{Author}  ·  {TagsLabel}";
     }
 
@@ -79,6 +79,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             dataTransfer?.Cancel();
+            if(ownWorkshopCommand!=null) CancelWorkshop(null,null);
             if(auditSource != null) CancelAudit(CancelAuditButton,new RoutedEventArgs());
             return;
         }
@@ -349,7 +350,7 @@ public partial class MainWindow : Window
     }
 
     // 这里安排冲突提醒、基线和快照确认。确认完成后才交给 Installer 写工坊文件。
-    private async Task ChangeMods(ulong id, string[] keys, bool remove = false, bool update = false, bool automatic = false)
+    private async Task ChangeMods(ulong id, string[] keys, bool remove = false, bool update = false)
     {
         if (keys.Length == 0 || !await WaitForScan() || id != CurrentId)
             return;
@@ -357,14 +358,14 @@ public partial class MainWindow : Window
         ProjectState? state = null;
         if (!await Execute(() =>
         {
+            installer.Game.RequireClosed();
             item = steam.Resolve(id);
-            state = installer.Refresh(item);
+            state = installer.Read(id);
         }))
             return;
 
         var workshop = item!;
         var project = state!;
-        var establishLocal = false;
         var pendingRepair = WorkshopRepair.IsPending(installer.Storage, id);
         if (pendingRepair || project.Pending!=null)
         {
@@ -379,19 +380,18 @@ public partial class MainWindow : Window
             var choice = new BaselineChoice(pendingRepair) { Owner = this };
             if (ShowModal(choice) != true)
                 return;
+            // A new baseline invalidates this pre-baseline selection. This action
+            // ends at baseline publication; installing needs a new explicit selection.
             if (choice.Action == BaselineAction.VerifySteam)
-            {
-                if (!await VerifyBaseline(id))
-                    return;
-                if (id != CurrentId || !await Execute(() =>
+                await VerifyBaseline(id);
+            else if (choice.Action == BaselineAction.UseLocal)
+                await ExecuteWorkshopAction(stop =>
                 {
-                    workshop = steam.Resolve(id);
-                    project = installer.Read(id);
-                }))
-                    return;
-            }
-            else
-                establishLocal = choice.Action == BaselineAction.UseLocal;
+                    var clean=installer.InspectBaseline(workshop,stop);
+                    installer.EstablishExternallyVerified(workshop,clean,stop);
+                    baselineDrift[id]=false;
+                });
+            return;
         }
         var desired = ModCatalog.Apply(project, keys, remove);
         var legacy = ModCatalog.LegacyMods(project, desired, update ? keys : []);
@@ -407,7 +407,6 @@ public partial class MainWindow : Window
         var known = project.ModRevisions.Select(revision => revision.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var capture = (update ? desired.Intersect(keys, StringComparer.OrdinalIgnoreCase) : desired.Except(known, StringComparer.OrdinalIgnoreCase))
             .Union(legacy, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (legacy.Length > 0 || !automatic || capture.Length > 0)
         {
             var kind = remove ? "卸载" : update ? "更新" : "安装";
             var names = string.Join("\n", keys.Select(key => ModCatalog.Label(project, key)));
@@ -421,12 +420,7 @@ public partial class MainWindow : Window
             if (!Approve($"项目 {id} · {kind}\n{names}{migration}{snapshots}", $"确认{kind} Mod"))
                 return;
         }
-        await Execute(() =>
-        {
-            if (establishLocal)
-                installer.Establish(workshop);
-            installer.ChangeMods(workshop, keys, remove, update, allowLegacyRebuild: legacy.Length > 0);
-        });
+        await Execute(() => installer.ChangeMods(workshop,keys,remove,update,allowLegacyRebuild:legacy.Length>0));
     }
 
     private async void Restore(object sender, RoutedEventArgs e)
@@ -506,19 +500,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SetAuto(object sender, RoutedEventArgs e)
-    {
-        var id = CurrentId;
-        var state = installer.Read(id);
-        state.AutoInstall = AutoBox.IsChecked == true;
-        installer.Save(id, state);
-    }
-
     // 将耗时操作放到后台，避免窗口卡住。busy 让工坊扫描和 Mod 操作依次执行。
     private Task<bool> Execute(Action action, bool showError = true, bool monitoring = false) =>
         ExecuteAsync(() => Task.Run(action), showError, monitoring);
 
-    private async Task<bool> ExecuteAsync(Func<Task> action, bool showError = true, bool monitoring = false)
+    private async Task<bool> ExecuteAsync(Func<Task> action, bool showError = true, bool monitoring = false, Action? beforeErrorDialog = null)
     {
         if (busy || applyingUpdate)
             return false;
@@ -540,7 +526,8 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             Report(dataTransfer != null ? "已取消；旧数据和活动位置未变。" :
-                "已停止等待。未完成的工坊校验可以继续，也可在退出 Steam 后恢复暂存文件。");
+                ownWorkshopCommand!=null ? "管理器操作已中止并释放文件。若留有保护记录，可继续或恢复；已提交给 Steam 的任务不受影响。" :
+                 "操作已取消。" );
             return false;
         }
         catch (Exception error)
@@ -550,7 +537,10 @@ public partial class MainWindow : Window
             if (monitoring)
                 previousMonitorError = error.Message;
             if (showError)
+            {
+                beforeErrorDialog?.Invoke();
                 Alert(error.Message);
+            }
             return false;
         }
         finally

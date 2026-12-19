@@ -48,7 +48,7 @@ public sealed partial class Installer
                     versionMatches?"未知摘要只表明外部或未知变化，不能据此归因给特定工具。":"没有当前工坊版本和目录的登记摘要；不会沿用旧基线授权。",()=>{
                         try
                         {
-                            parts=new Vpk(file).Entries.Values.Where(e=>e.Archive!=Vpk.Inline).Select(e=>e.Carrier)
+                            parts=new Vpk(file,observation:true).Entries.Values.Where(e=>e.Archive!=Vpk.Inline).Select(e=>e.Carrier)
                                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                         }
                         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException){ }
@@ -167,12 +167,14 @@ public sealed partial class Installer
             PackageIoLane.Wait(cancel);
             try
             {
-                using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,131072,FileOptions.SequentialScan);
+                var before=FileStamp.Read(file);
+                using var input=WorkshopObservation.Open(file);
                 // No blind reads of huge unregistered VPKMOD files with no meaningful comparison.
                 if(expected==null && kind!="工坊索引")
                     return new(kind,label,file,ExternalStatus.Unverified,null,null,note+" 没有历史摘要，未读取包内容。");
                 var hashed=HashForAudit(input,cancel,null,AuditBytesPerSecond);
                 readReferences?.Invoke();
+                if(before!=FileStamp.Read(file)) return new(kind,label,file,ExternalStatus.Unverified,expected,null,"检查期间文件变化；未采信摘要。");
                 readHashes?.TryAdd(full,hashed);
                 var result=expected==null?ExternalStatus.Unverified:hashed.Equals(expected,StringComparison.OrdinalIgnoreCase)?ExternalStatus.Match:ExternalStatus.Different;
                 return new(kind,label,file,result,expected,hashed,note);

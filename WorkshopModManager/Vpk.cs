@@ -44,12 +44,13 @@ public sealed class Vpk
     public Dictionary<string, VpkEntry> Entries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     // 这里只读取目录及其中的前导字节。读取备份索引时可指定工坊目录，使条目仍指向原始分卷。
-    public Vpk(string indexPath, string? archiveDirectory = null, string? prefix = null)
+    public Vpk(string indexPath, string? archiveDirectory = null, string? prefix = null,bool observation=false,CancellationToken cancel=default)
     {
+        cancel.ThrowIfCancellationRequested();
         IndexPath = indexPath;
         var stem = Path.GetFileNameWithoutExtension(indexPath);
         Prefix = prefix ?? (stem.EndsWith("_dir", StringComparison.OrdinalIgnoreCase) ? stem[..^4] : stem);
-        using var index = File.OpenRead(indexPath);
+        using var index = observation ? WorkshopObservation.Open(indexPath) : File.OpenRead(indexPath);
         using var input = new BinaryReader(index);
         if (input.ReadUInt32() != Magic)
             throw new InvalidDataException("无效的 VPK 文件。");
@@ -68,7 +69,14 @@ public sealed class Vpk
         {
             DataSize = checked((uint)(index.Length - index.Position - treeSize));
         }
-        var treeBytes = input.ReadBytes((int)treeSize);
+        var treeBytes=new byte[(int)treeSize];
+        for(var at=0;at<treeBytes.Length;)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var count=Math.Min(128*1024,treeBytes.Length-at);
+            index.ReadExactly(treeBytes.AsSpan(at,count));
+            at+=count;
+        }
         DataOffset = index.Position;
         if (treeBytes.Length != treeSize || DataOffset + DataSize > index.Length)
             throw new InvalidDataException("VPK 目录或内嵌数据不完整。");
@@ -77,6 +85,7 @@ public sealed class Vpk
         for (var path = ReadString(tree); path != ""; path = ReadString(tree))
         for (var name = ReadString(tree); name != ""; name = ReadString(tree))
         {
+            cancel.ThrowIfCancellationRequested();
             var crc = tree.ReadUInt32();
             var preloadSize = tree.ReadUInt16();
             var archive = tree.ReadUInt16();
@@ -110,19 +119,22 @@ public sealed class Vpk
     }
 
     // 大资源也通过固定大小的缓冲区复制，避免把整个包装进内存。
-    public static void CopyBytes(Stream source, Stream destination, long length, Action<long>? progress = null)
+    public static void CopyBytes(Stream source, Stream destination, long length, Action<long>? progress = null,CancellationToken cancel=default)
     {
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
         try
         {
             while (length > 0)
             {
+                cancel.ThrowIfCancellationRequested();
                 var count = (int)Math.Min(buffer.Length, length);
                 source.ReadExactly(buffer.AsSpan(0, count));
+                cancel.ThrowIfCancellationRequested();
                 destination.Write(buffer, 0, count);
                 progress?.Invoke(count);
                 length -= count;
             }
+            cancel.ThrowIfCancellationRequested();
         }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
     }
