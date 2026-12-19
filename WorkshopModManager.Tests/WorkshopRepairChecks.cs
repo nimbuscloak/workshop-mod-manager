@@ -16,7 +16,7 @@ internal static class WorkshopRepairChecks
         var started = new DateTime(2026, 1, 1, 10, 0, 0);
         var stamp = started.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         File.WriteAllText(log, $"[{stamp}] [AppID 730] Download item 123 result : OK\n");
-        var record = WorkshopRepair.Prepare(data, project, started, new FileInfo(log).Length);
+        var record = WorkshopRepair.Prepare(data, project, started, new FileInfo(log).Length,game:new Cs2WriteGuard(()=>false));
         Require(!File.Exists(path) && File.Exists(neighbor) && WorkshopRepair.IsPending(data, project.Id));
         var backup = Path.Combine(Path.GetDirectoryName(dir)!, record.BackupName, Path.GetFileName(path));
         Require(File.ReadAllText(backup) == "external-mod");
@@ -32,7 +32,7 @@ internal static class WorkshopRepairChecks
         Require(WorkshopRepair.DownloadResult(log, 123, record) == "OK");
 
         File.WriteAllText(path, "downloaded-vpk");
-        WorkshopRepair.RestoreFiles(data, project.Id, record);
+        WorkshopRepair.RestoreFiles(data, project.Id, record,new Cs2WriteGuard(()=>false));
         Require(File.ReadAllText(path) == "external-mod" && File.ReadAllText(neighbor) == "metadata");
         Require(!File.Exists(backup) && !WorkshopRepair.IsPending(data, project.Id));
 

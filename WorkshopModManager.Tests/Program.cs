@@ -7,6 +7,42 @@ using ValveResourceFormat;
 using ValveResourceFormat.ResourceTypes;
 using WorkshopModManager;
 
+// Test-only helper: owned subprocess never receives a live Workshop path.
+if (args is [var ownedMode,var testFolder] && (ownedMode=="--hold-fixture-lock" || ownedMode=="--crash-fixture-stage"))
+{
+    var dir=new DirectoryInfo(Path.GetFullPath(testFolder));
+    if(!dir.Name.StartsWith("owned-handle-fixture-",StringComparison.Ordinal) ||
+        !File.Exists(Path.Combine(dir.FullName,"fixture-marker"))) throw new ArgumentException("Not a generated handle test.");
+    if(ownedMode=="--hold-fixture-lock")
+    {
+        using var file=new FileStream(Path.Combine(dir.FullName,"dummy.vpk"),FileMode.Open,FileAccess.Read,FileShare.None);
+        File.WriteAllText(Path.Combine(dir.FullName,"lock-acquired"),"ready");
+        Console.ReadLine();
+    }
+    else
+    {
+        var fixtureLibrary=new SteamLibrary(Path.Combine(dir.FullName,"steam"));
+        WorkshopRepair.Prepare(Path.Combine(dir.FullName,"records"),fixtureLibrary.Resolve(654),DateTime.Now,0,
+            game:new Cs2WriteGuard(()=>false),moved:n=>
+            {
+                if(n!=1) return;
+                File.WriteAllText(Path.Combine(dir.FullName,"first-move"),"ready");
+                Console.ReadLine(); // parent kills this owned process at the durable cut
+            });
+    }
+    return;
+}
+
+if (args is ["--baseline-loop-tests", var fixtureRoot])
+{
+    var isolated=Directory.CreateDirectory(Path.Combine(fixtureRoot,Guid.NewGuid().ToString("N"))).FullName;
+    await BaselineLoopChecks.Run(isolated,CreateOriginal);
+    await CommandCancellationChecks.Run(isolated,CreateOriginal);
+    BaselineRecoveryChecks.Run(isolated);
+    await BaselineInstallResetChecks.Run(isolated,CreateOriginal);
+    return;
+}
+
 if (args is ["--formal-smoke", var releaseRoot])
 {
     await FormalReleaseSmoke.Run(releaseRoot, CreateOriginal, CreateMod);

@@ -9,7 +9,7 @@ internal static class BaselineRecoveryChecks
         var folder = Directory.CreateDirectory(Path.Combine(work, "fixture")).FullName;
         var item = new WorkshopItem(44321, work, folder, "v1");
         var path = Path.Combine(folder, $"{item.Id}_dir.vpk");
-        var installer = new Installer(Path.Combine(work, "state"), _ => item, Console.WriteLine);
+        var installer = new Installer(Path.Combine(work, "state"), _ => item, Console.WriteLine,()=>false);
         WriteIndex(path, "clean-a");
         installer.Establish(item);
         var clean = installer.Read(item.Id).Baseline!;
@@ -30,7 +30,7 @@ internal static class BaselineRecoveryChecks
         Require(installer.IsBaselineDrifted(item, installer.Read(item.Id)), "external rollback triggers stale installation status");
         installer.EstablishExternallyVerified(item, installer.InspectBaseline(item));
         var rebased = installer.Read(item.Id);
-        Require(rebased.Installed == null && rebased.Selected.Contains("fixture.vpkmod") &&
+        Require(rebased.Installed == null && rebased.Selected.Count==0 && rebased.Imported.Contains("fixture.vpkmod") &&
             rebased.Baseline!.Snapshot == clean.Snapshot && File.Exists(clean.Snapshot) &&
             rebased.KnownManagedOutputs.Any(output => output.IndexId == modifiedId), "validated equality recovers same-version base");
 
@@ -53,7 +53,7 @@ internal static class BaselineRecoveryChecks
         var verified = installer.Read(item.Id);
         verified.Installed = new(item.Version, modifiedId, [], ["fixture.vpkmod"]);
         installer.Save(item.Id, verified);
-        var pendingRepair = WorkshopRepair.Prepare(installer.Storage, item, DateTime.Now, 0);
+        var pendingRepair = WorkshopRepair.Prepare(installer.Storage, item, DateTime.Now, 0,game:installer.Game);
         WriteIndex(path, "steam-verified-d");
         installer.EstablishAfterSteamRepair(item);
         var steamRebuilt = installer.Read(item.Id);
